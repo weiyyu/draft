@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Shopline 批次下架（draft）</title>
+  <style>
+    body { font-family: system-ui, -apple-system, "Segoe UI", Arial; margin: 24px; }
+    .card { max-width: 980px; margin: 0 auto; padding: 18px; border: 1px solid #ddd; border-radius: 12px; }
+    textarea { width: 100%; height: 280px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 14px; padding: 12px; }
+    .row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-top: 12px; }
+    input, select { padding: 8px 10px; }
+    button { padding: 10px 14px; cursor: pointer; }
+    pre { background: #111; color: #eee; padding: 12px; border-radius: 10px; overflow: auto; max-height: 360px; }
+    .muted { color: #666; font-size: 13px; }
+    .pill { display:inline-block; padding: 2px 8px; border:1px solid #ccc; border-radius: 999px; font-size: 12px; color:#444; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h2>Shopline 商品批次下架</h2>
+    <p class="muted">
+      貼上多行 <span class="pill">product_id</span>（每行一個 24 碼 hex），按「送出」後會將商品改為 <span class="pill">draft</span>。
+      <br/>注意：此頁面不會保存 token；真正 API token 只放在後端 Worker。
+    </p>
+
+    <label for="ids"><b>Product IDs（每行一個）</b></label>
+    <textarea id="ids" placeholder="例如：
+6970b13feb70f5aeb1bbda1b
+6970b03b940578804ebda962"></textarea>
+
+    <div class="row">
+      <label>狀態：</label>
+      <select id="status">
+        <option value="draft" selected>draft（下架）</option>
+        <option value="hidden">hidden（隱藏）</option>
+        <option value="active">active（上架）</option>
+      </select>
+
+      <label>Key：</label>
+      <input id="apiKey" type="password" placeholder="輸入 key（例如 123）" />
+
+      <button id="submitBtn">送出</button>
+      <button id="clearBtn" type="button">清空</button>
+    </div>
+
+    <div class="row">
+      <span class="muted" id="summary"></span>
+    </div>
+
+    <h3>結果</h3>
+    <pre id="log">尚未送出</pre>
+  </div>
+
+  <script>
+    // TODO: 改成你的 Worker URL（例如 https://shopline-draft.your-subdomain.workers.dev/unpublish）
+    const WORKER_URL = "https://YOUR-WORKER.your-subdomain.workers.dev/unpublish";
+
+    function parseIds(raw) {
+      return raw
+        .split(/\r?\n/)
+        .map(s => s.trim())
+        .filter(Boolean);
+    }
+
+    function setLog(obj) {
+      document.getElementById("log").textContent =
+        typeof obj === "string" ? obj : JSON.stringify(obj, null, 2);
+    }
+
+    function setSummary(text) {
+      document.getElementById("summary").textContent = text || "";
+    }
+
+    document.getElementById("clearBtn").addEventListener("click", () => {
+      document.getElementById("ids").value = "";
+      setSummary("");
+      setLog("尚未送出");
+    });
+
+    document.getElementById("submitBtn").addEventListener("click", async () => {
+      const ids = parseIds(document.getElementById("ids").value);
+      const status = document.getElementById("status").value;
+      const apiKey = document.getElementById("apiKey").value.trim();
+
+      if (!ids.length) return setLog("請先貼上至少 1 個 product_id。");
+      if (!apiKey) return setLog("請輸入 key（例如 123）。");
+
+      setSummary(`送出中：${ids.length} 筆，status=${status}...`);
+      setLog("送出中...");
+
+      try {
+        const resp = await fetch(WORKER_URL, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-APP-KEY": apiKey,
+          },
+          body: JSON.stringify({ ids, status })
+        });
+
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) {
+          setSummary("送出失敗");
+          return setLog({ httpStatus: resp.status, data });
+        }
+
+        const okCount = (data.results || []).filter(r => r.ok).length;
+        const failCount = (data.results || []).length - okCount;
+        setSummary(`完成：成功 ${okCount}，失敗 ${failCount}（有效處理 ${data.processed} / 原始輸入 ${data.requested}）`);
+        setLog(data);
+      } catch (err) {
+        setSummary("送出失敗（網路或 Worker 錯誤）");
+        setLog({ error: String(err) });
+      }
+    });
+  </script>
+</body>
+</html>
